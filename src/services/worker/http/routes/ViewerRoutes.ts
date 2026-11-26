@@ -8,6 +8,7 @@ import { SSEBroadcaster } from '../../SSEBroadcaster.js';
 import { DatabaseManager } from '../../DatabaseManager.js';
 import { SessionManager } from '../../SessionManager.js';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
+import { staticSkippingApi } from '../middleware.js';
 
 // Read on first request, not at import. Hook processes share this module but
 // never serve the viewer or Observation TV, so reading at import made every
@@ -212,7 +213,7 @@ export class ViewerRoutes extends BaseRouteHandler {
       res.setHeader('X-Frame-Options', 'DENY');
       next();
     });
-    app.use(express.static(path.join(packageRoot, 'ui')));
+    app.use(staticSkippingApi(path.join(packageRoot, 'ui')));
 
     app.get('/health', this.handleHealth.bind(this));
     app.get('/', this.handleWorkViewUI.bind(this));

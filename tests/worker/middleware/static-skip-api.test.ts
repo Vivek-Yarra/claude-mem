@@ -5,6 +5,8 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import { createMiddleware } from '../../../src/services/worker/http/middleware.js';
+import { ViewerRoutes } from '../../../src/services/worker/http/routes/ViewerRoutes.js';
+import { getPackageRoot } from '../../../src/shared/paths.js';
 
 // /api/* and /health never map to a UI file, so the static middleware must not
 // stat the filesystem for them (health checks would queue behind the fs pool).
@@ -71,5 +73,38 @@ describe('createMiddleware static file serving', () => {
     expect(res.status).toBe(200);
     expect(res.body).toBe('console.log("ui");');
     expect(statPaths.some(p => p.startsWith(uiDir))).toBe(true);
+  });
+});
+
+// ViewerRoutes mounts its own static handler; it must skip /api and /health too.
+describe('ViewerRoutes static file serving', () => {
+  it('does not stat the UI directory for /api/* or /health', async () => {
+    const uiRoot = path.join(getPackageRoot(), 'ui');
+    const app = express();
+    new ViewerRoutes(null as never, null as never, null as never).setupRoutes(app);
+    app.get('/api/probe', (_req, res) => res.json({ ok: true }));
+
+    const statPaths: string[] = [];
+    const realStat = fs.stat;
+    const statSpy = spyOn(fs, 'stat').mockImplementation(((p: unknown, ...rest: unknown[]) => {
+      statPaths.push(String(p));
+      return (realStat as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as unknown as typeof fs.stat);
+    const server = await new Promise<http.Server>(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = (server.address() as { port: number }).port;
+    const get = (p: string) => new Promise<number>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: p }, res => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)); }).on('error', reject);
+    });
+    try {
+      expect(await get('/api/probe')).toBe(200);
+      // The real /health handler needs a live DatabaseManager; only the stat matters here.
+      await get('/health');
+      expect(statPaths.filter(p => p.startsWith(uiRoot))).toEqual([]);
+    } finally {
+      statSpy.mockRestore();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 });

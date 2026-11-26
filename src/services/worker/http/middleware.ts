@@ -54,16 +54,22 @@ export function createMiddleware(uiDir: string = path.join(getPackageRoot(), 'pl
     }
     next();
   });
-  // express.static does an async fs.stat per request. API and health routes
-  // never map to a UI file, so skip it for them: health checks must not queue
-  // behind the fs thread pool.
-  const serveStatic = express.static(uiDir);
-  middlewares.push((req: Request, res: Response, next: NextFunction) => {
-    if (req.path.startsWith('/api/') || req.path.startsWith('/health')) return next();
-    serveStatic(req, res, next);
-  });
+  middlewares.push(staticSkippingApi(uiDir));
 
   return middlewares;
+}
+
+/**
+ * express.static does an async fs.stat per request. API and health routes
+ * never map to a UI file, so skip it for them: health checks must not queue
+ * behind the fs thread pool.
+ */
+export function staticSkippingApi(dir: string): RequestHandler {
+  const serveStatic = express.static(dir);
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/') || req.path.startsWith('/health')) return next();
+    serveStatic(req, res, next);
+  };
 }
 
 /**
