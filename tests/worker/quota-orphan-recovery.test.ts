@@ -6,6 +6,7 @@ import type { Database } from 'bun:sqlite';
 import { SessionStore } from '../../src/services/sqlite/SessionStore.js';
 import {
   findOrphanedToolUseSessions,
+  createToolUsesSchema,
   getOrphanedToolUseRows,
   type ToolUseRow,
 } from '../../src/services/sqlite/tool-uses.js';
@@ -434,5 +435,43 @@ describe('SessionRoutes.scanOrphanedSessions (pacing)', () => {
     const scheduled = await routes.scanOrphanedSessions('periodic-resume');
     expect(scheduled).toBe(0);
     expect(manager.queued).toEqual([]);
+  });
+});
+
+describe('orphan scan covering indexes', () => {
+  it('creates both indexes, drops the superseded one, and plans COVERING for outer search and subquery', () => {
+    const store = new SessionStore(':memory:');
+    try {
+      const names = (store.db.query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='tool_uses'").all() as { name: string }[]).map(r => r.name);
+      expect(names).toContain('idx_tool_uses_obs_cover');
+      expect(names).toContain('idx_tool_uses_session_linked');
+      expect(names).not.toContain('idx_tool_uses_observation_id');
+
+      const plan = (store.db.query(`EXPLAIN QUERY PLAN
+        SELECT session_db_id, content_session_id, COUNT(*), MAX(created_at_epoch)
+        FROM tool_uses
+        WHERE observation_id IS NULL AND session_db_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM tool_uses linked
+                          WHERE linked.content_session_id = tool_uses.content_session_id
+                            AND linked.observation_id IS NOT NULL)
+        GROUP BY session_db_id, content_session_id
+        HAVING MAX(created_at_epoch) <= ?
+        ORDER BY MAX(created_at_epoch) ASC, session_db_id ASC LIMIT 5 OFFSET 0`).all(0) as { detail: string }[]).map(r => r.detail);
+      const search = plan.filter(d => /SEARCH|SCAN/.test(d) && d.includes('tool_uses'));
+      expect(search.length).toBeGreaterThanOrEqual(2);
+      for (const d of search) expect(d).toContain('COVERING INDEX');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('is idempotent on an existing database', () => {
+    const store = new SessionStore(':memory:');
+    try {
+      createToolUsesSchema(store.db);
+      createToolUsesSchema(store.db);
+    } finally {
+      store.close();
+    }
   });
 });

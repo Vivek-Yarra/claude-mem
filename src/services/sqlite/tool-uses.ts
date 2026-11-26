@@ -176,7 +176,16 @@ export function createToolUsesSchema(db: Database): void {
   db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_session_db_id ON tool_uses(session_db_id)');
   db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_tool_name ON tool_uses(tool_name)');
   db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_created_at_epoch ON tool_uses(created_at_epoch)');
-  db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_observation_id ON tool_uses(observation_id)');
+  // Covering indexes for findOrphanedToolUseSessions (the 60 s orphan scan).
+  // observation_id / session_db_id / created_at_epoch sit after the large
+  // tool_input / tool_response TEXT columns, so reading them from the table
+  // walks overflow pages; these let both the outer search and the correlated
+  // NOT EXISTS be answered from the index alone. idx_tool_uses_obs_cover has
+  // observation_id as its leading column, so it supersedes the old
+  // single-column idx_tool_uses_observation_id (dropped below).
+  db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_obs_cover ON tool_uses(observation_id, session_db_id, content_session_id, created_at_epoch)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_session_linked ON tool_uses(content_session_id, observation_id)');
+  db.run('DROP INDEX IF EXISTS idx_tool_uses_observation_id');
   db.run('CREATE INDEX IF NOT EXISTS idx_tool_uses_or_generation_id ON tool_uses(or_generation_id)');
 }
 
