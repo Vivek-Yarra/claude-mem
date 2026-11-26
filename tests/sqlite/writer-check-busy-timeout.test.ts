@@ -8,7 +8,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { LATEST_SCHEMA_VERSION, openGuardedSqliteDatabase } from '../../src/services/sqlite/connection.js';
+import { LATEST_SCHEMA_VERSION, applySqliteConnectionPragmas, openGuardedSqliteDatabase } from '../../src/services/sqlite/connection.js';
 
 // Long enough that the guarded open below starts while the lock is still held
 // even on a loaded runner, and well inside the 5 s busy timeout.
@@ -58,5 +58,18 @@ describe('writer-stamp check waits for a concurrent opener', () => {
     expect(() => { opened = openGuardedSqliteDatabase(dbPath); }).not.toThrow();
     opened!.close();
     await holder.exited;
+  });
+});
+
+describe('worker connection page cache', () => {
+  it('applies the 64 MiB cache_size pragma', () => {
+    const db = new Database(':memory:');
+    applySqliteConnectionPragmas(db);
+    try {
+      const row = db.query('PRAGMA cache_size').get() as { cache_size: number };
+      expect(row.cache_size).toBe(-65536);
+    } finally {
+      db.close();
+    }
   });
 });

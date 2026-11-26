@@ -3,6 +3,15 @@ import { logger } from '../../utils/logger.js';
 
 export const SQLITE_BUSY_TIMEOUT_MS = 5000;
 export const SQLITE_JOURNAL_SIZE_LIMIT_BYTES = 4194304;
+/**
+ * Page cache per connection, in KiB (negative cache_size = KiB). SQLite's
+ * default is ~2 MB. Measured 2026-11-26 on a 1.5 GB live DB (385,812 4 KB
+ * pages, tool_uses 794 MB): the 60 s orphan scan read 232 MB per tick through
+ * a 2 MB cache; 64 MiB keeps the hot index pages resident. mmap_size was
+ * considered and deferred: mapped files interact badly with
+ * auto_vacuum=INCREMENTAL truncation on Windows.
+ */
+export const SQLITE_CACHE_SIZE_KIB = 65536;
 
 /**
  * The highest SessionStore migration version this binary's chain knows — the
@@ -125,6 +134,7 @@ export function applySqliteConnectionPragmas(
   runRequiredPragma(db, 'PRAGMA foreign_keys = ON', 'foreign_keys');
   runRequiredPragma(db, 'PRAGMA synchronous = NORMAL', 'synchronous');
   runRequiredPragma(db, `PRAGMA journal_size_limit = ${SQLITE_JOURNAL_SIZE_LIMIT_BYTES}`, 'journal_size_limit');
+  runRequiredPragma(db, `PRAGMA cache_size = -${SQLITE_CACHE_SIZE_KIB}`, 'cache_size');
 
   if (enableIncrementalAutoVacuum && !hasUserTables(db)) {
     runRequiredPragma(db, 'PRAGMA auto_vacuum = INCREMENTAL', 'auto_vacuum');
