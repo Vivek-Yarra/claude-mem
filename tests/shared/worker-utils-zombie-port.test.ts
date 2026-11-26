@@ -67,7 +67,7 @@ mock.module('../../src/services/infrastructure/HealthMonitor.js', () => ({
 
 mock.module('../../src/shared/port-reclaim.js', () => ({
   ...realPortReclaimSnapshot,
-  reclaimGhostListeningPort: () => Promise.resolve({ reclaimed: false, reason: 'owner-alive', killedPids: [] }),
+  reclaimGhostListeningPort: () => Promise.resolve({ reclaimed: false, reason: 'still-bound', killedPids: [] }),
 }));
 
 mock.module('../../src/supervisor/index.js', () => ({

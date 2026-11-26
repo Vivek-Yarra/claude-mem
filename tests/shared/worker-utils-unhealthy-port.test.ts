@@ -268,7 +268,7 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
 
   it('occupied port the reclaim cannot free: no spawn, one reclaim, and the orphaned port is diagnosed', async () => {
     occupancy = 'occupied';
-    reclaimResult = { reclaimed: false, reason: 'owner-alive', killedPids: [] };
+    reclaimResult = { reclaimed: false, reason: 'still-bound', killedPids: [] };
     ownedPidInfo = null;
     const workerUtils = await importWorkerUtilsFresh();
     const warnSpy = spyOn(logger, 'warn');
@@ -277,7 +277,24 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
       expect(reclaimCalls).toHaveLength(1);
       expect(spawnCalls).toHaveLength(0);
       const gateWarning = warnSpy.mock.calls.find(([, message]) => String(message).includes('skipping lazy-spawn'));
-      expect(gateWarning?.[2]).toMatchObject({ reclaimReason: 'owner-alive', fix: expect.any(String) });
+      expect(gateWarning?.[2]).toMatchObject({ reclaimReason: 'still-bound', fix: expect.any(String) });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('does not diagnose an orphan or advise a port change when the reclaim could not identify the owner', async () => {
+    occupancy = 'occupied';
+    reclaimResult = { reclaimed: false, reason: 'table-unreadable', killedPids: [] };
+    ownedPidInfo = null;
+    const workerUtils = await importWorkerUtilsFresh();
+    const warnSpy = spyOn(logger, 'warn');
+    try {
+      expect(await workerUtils.ensureWorkerRunning()).toBe(false);
+      const gateWarning = warnSpy.mock.calls.find(([, message]) => String(message).includes('skipping lazy-spawn'));
+      expect(String(gateWarning?.[1])).toContain('did not answer health in time');
+      expect(gateWarning?.[2]).toMatchObject({ reclaimReason: 'table-unreadable' });
+      expect((gateWarning?.[2] as Record<string, unknown>).fix).toBeUndefined();
     } finally {
       warnSpy.mockRestore();
     }

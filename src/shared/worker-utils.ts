@@ -1555,6 +1555,35 @@ const ORPHANED_PORT_REMEDIATION =
  */
 let orphanedPortDiagnosis: number | null = null;
 
+/**
+ * Whether a declined/failed port reclaim is positive evidence that the
+ * listener is NOT a live claude-mem worker (fork fix 2026-11-26). Only then may
+ * the port be diagnosed as orphaned and the user told to change it.
+ */
+export function reclaimReasonProvesOrphanedPort(reason: string | undefined): boolean {
+  switch (reason) {
+    // Dead owner or foreign process: positive evidence of an orphan.
+    case 'owner-identity-mismatch': // live process whose start token / command line is not our worker
+    case 'no-chroma-descendants': // owner dead, nothing reclaimable found
+    case 'kill-failed': // the ghost's tree-kill genuinely failed
+    case 'still-bound': // everything reclaimable was killed, port stayed bound
+      return true;
+    // Our worker is alive, slow or booting: never an orphan.
+    case 'owner-alive':
+    case 'owner-booting':
+    case 'owner-responding':
+    case 'owner-progressing':
+    // We could not tell (or nothing to tell): do not claim an orphan.
+    case 'out-of-budget':
+    case 'table-unreadable':
+    case 'netstat-unreadable':
+    case 'not-supported':
+    case 'no-listener':
+    default:
+      return false;
+  }
+}
+
 /** Port this hook process found unbindable (EACCES / EADDRNOTAVAIL), or null. Same scoping as above. */
 let unbindablePortDiagnosis: number | null = null;
 
@@ -1609,14 +1638,25 @@ async function preSpawnPortIsFree(
   if (reclaim.reason === 'out-of-budget' && hookDeadlineAt !== null) {
     handOffReclaimToDaemon(port, scriptPath, hookDeadlineAt);
   }
-  if (readOwnedWorkerPidInfo() === null) {
+  if (readOwnedWorkerPidInfo() === null && reclaimReasonProvesOrphanedPort(reclaim.reason)) {
     orphanedPortDiagnosis = port;
   }
-  logger.warn('SYSTEM', 'Worker port is held by a listener that does not answer health — skipping lazy-spawn', {
-    port,
-    reclaimReason: reclaim.reason,
-    ...(orphanedPortDiagnosis === port ? { fix: ORPHANED_PORT_REMEDIATION } : {}),
-  });
+  if (orphanedPortDiagnosis === port) {
+    logger.warn('SYSTEM', 'Worker port is held by a listener that does not answer health — skipping lazy-spawn', {
+      port,
+      reclaimReason: reclaim.reason,
+      fix: ORPHANED_PORT_REMEDIATION,
+    });
+  } else {
+    // Fork fix 2026-11-26: without positive evidence, the listener may be our
+    // own live worker (e.g. worker.pid deleted externally), so do not tell the
+    // user to change the port and start a second worker beside it.
+    logger.warn(
+      'SYSTEM',
+      'Worker port is held by a listener that did not answer health in time — skipping lazy-spawn (owner not identified; likely a busy worker)',
+      { port, reclaimReason: reclaim.reason },
+    );
+  }
   return false;
 }
 
