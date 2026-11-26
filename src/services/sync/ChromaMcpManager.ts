@@ -18,6 +18,7 @@ import { stripForeignPythonEnv } from '../../shared/uvx-env.js';
 import { sanitizeEnv } from '../../supervisor/env-sanitizer.js';
 import { getSupervisor } from '../../supervisor/index.js';
 import { captureProcessName, captureProcessStartToken, isSameProcess, isSameProcessName, isPidAlive, normalizeProcessName } from '../../supervisor/process-registry.js';
+import { startTokenMatchesStored } from '../../shared/process-identity.js';
 import { clearDependencyStatus, recordChromaVectorSearchUnavailable, recordUvxVectorSearchUnavailable } from '../../shared/dependency-health.js';
 import { ChromaUnavailableError } from '../worker/search/errors.js';
 import type { ChromaCollectionDrop } from './ChromaSync.js';
@@ -900,7 +901,7 @@ export class ChromaMcpManager {
       return isSameProcessName(currentName, normalizeProcessName(process.execPath)) || CHROMA_WRITER_RUNTIMES.has(currentName);
     }
     const currentStartToken = captureProcessStartToken(lock.pid);
-    return currentStartToken === null || currentStartToken === lock.startToken;
+    return currentStartToken === null || startTokenMatchesStored(lock.pid, lock.startToken, currentStartToken);
   }
 
   private static readChromaStoreRecord(

@@ -9,7 +9,7 @@ import { ensureDir, OBSERVER_SESSIONS_DIR, paths } from '../shared/paths.js';
 // Moved to shared/ so kill-process-tree.ts can use it without closing an
 // import cycle (process-registry already imports kill-process-tree). Re-exported
 // here so every existing caller keeps its import path.
-import { captureProcessName, captureProcessStartToken, isSameProcess, isSameProcessName, normalizeProcessName } from '../shared/process-identity.js';
+import { captureProcessName, captureProcessStartToken, isSameProcess, isSameProcessName, normalizeProcessName, startTokenMatchesStored } from '../shared/process-identity.js';
 export { captureProcessName, captureProcessStartToken, isSameProcess, isSameProcessName, normalizeProcessName };
 import { killProcessTree } from '../shared/kill-process-tree.js';
 
@@ -96,7 +96,7 @@ export function verifyPidFileOwnership(info: PidInfo | null): info is PidInfo {
   const currentToken = captureProcessStartToken(info.pid);
   if (currentToken === null) return true;
 
-  const match = currentToken === info.startToken;
+  const match = startTokenMatchesStored(info.pid, info.startToken, currentToken);
   if (!match) {
     logger.debug('SYSTEM', 'verifyPidFileOwnership: start-token mismatch (PID reused)', {
       pid: info.pid,

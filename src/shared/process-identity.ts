@@ -292,13 +292,72 @@ export function __queryWindowsProcessNameNativeForTesting(pid: number): string |
   return queryWindowsProcessNameNative(pid);
 }
 
+/**
+ * Test-only injection for the Windows token probes. `native` replaces the
+ * bun:ffi read (undefined = "cannot answer, fall back"), `powershell` replaces
+ * the CIM read, `platform` replaces process.platform. Pass null to reset.
+ */
+interface WindowsTokenProbeOverrides {
+  platform?: NodeJS.Platform;
+  native?: (pid: number) => string | null | undefined;
+  powershell?: (pid: number) => string | null;
+}
+let probeOverrides: WindowsTokenProbeOverrides | null = null;
+export function __setWindowsTokenProbesForTesting(o: WindowsTokenProbeOverrides | null): void {
+  probeOverrides = o;
+  windowsStartTokenCache.clear();
+}
+
+function currentPlatform(): NodeJS.Platform {
+  return probeOverrides?.platform ?? process.platform;
+}
+
+function readNativeCreationDate(pid: number): string | null | undefined {
+  return probeOverrides?.native ? probeOverrides.native(pid) : queryWindowsCreationDateNative(pid);
+}
+
+function readPowerShellCreationDate(pid: number): string | null {
+  return probeOverrides?.powershell ? probeOverrides.powershell(pid) : queryWindowsCreationDatePowerShell(pid);
+}
+
 function queryWindowsCreationDate(pid: number): string | null {
-  const native = queryWindowsCreationDateNative(pid);
+  const native = readNativeCreationDate(pid);
   if (native !== undefined) {
     rawProbeCount += 1;
     return native;
   }
-  return queryWindowsCreationDatePowerShell(pid);
+  return readPowerShellCreationDate(pid);
+}
+
+/**
+ * Compares a freshly read token with a stored one. On Windows, tokens already
+ * on disk were written by the PowerShell CIM path, while a fresh read usually
+ * comes from the native bun:ffi probe. If the two ever disagree (e.g. a local
+ * UTC-offset difference between CIM and the native conversion), our own live
+ * process would look like a stranger, so a native mismatch is confirmed through
+ * CIM before it is believed. Only runs on mismatch; if CIM cannot answer the
+ * mismatch stands (the conservative verdict for a kill decision).
+ */
+function startTokensMatch(pid: number, stored: string, current: string): boolean {
+  if (current === stored) return true;
+  if (currentPlatform() !== 'win32') return false;
+  // A token that already came from PowerShell cannot be second-guessed by it.
+  if (!probeOverrides?.native && loadWindowsNative() === null) return false;
+  const viaCim = readPowerShellCreationDate(pid);
+  if (viaCim === stored) {
+    logger.debug('SYSTEM', 'start-token: native token differed but CIM matches stored token', {
+      pid,
+      stored,
+      native: current
+    });
+    return true;
+  }
+  return false;
+}
+
+/** Same verdict as verifyPidFileOwnership's token comparison, for callers holding a fresh token. */
+export function startTokenMatchesStored(pid: number, stored: string, current: string): boolean {
+  return startTokensMatch(pid, stored, current);
 }
 
 function queryWindowsCreationDatePowerShell(pid: number): string | null {
@@ -357,7 +416,7 @@ function captureWindowsStartToken(pid: number, bypassCache = false): string | nu
 function readStartToken(pid: number, bypassCache: boolean): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
 
-  if (process.platform === 'linux') {
+  if (currentPlatform() === 'linux') {
     rawProbeCount += 1;
     try {
       const raw = readFileSync(`/proc/${pid}/stat`, 'utf-8');
@@ -375,7 +434,7 @@ function readStartToken(pid: number, bypassCache: boolean): string | null {
     }
   }
 
-  if (process.platform === 'win32') {
+  if (currentPlatform() === 'win32') {
     return captureWindowsStartToken(pid, bypassCache);
   }
 
@@ -500,10 +559,11 @@ export function isSameProcess(pid: number, snapshotToken: string | null): boolea
   // below, not a raw probe that could be used where caching is wanted.
   const currentToken = readStartToken(pid, true);
   if (currentToken === null) return true;
-  return currentToken === snapshotToken;
+  return startTokensMatch(pid, snapshotToken, currentToken);
 }
 
 /** A fail-closed identity check for test cleanup of already snapshotted children. */
 export function hasMatchingProcessStartToken(pid: number, snapshotToken: string): boolean {
-  return readStartToken(pid, true) === snapshotToken;
+  const current = readStartToken(pid, true);
+  return current !== null && startTokensMatch(pid, snapshotToken, current);
 }
