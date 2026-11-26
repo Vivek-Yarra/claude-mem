@@ -10,12 +10,14 @@ import * as realHookIo from '../../src/shared/hook-io.js';
 import * as realCliTelemetry from '../../src/services/telemetry/cli-telemetry.js';
 import * as realHealthMonitor from '../../src/services/infrastructure/HealthMonitor.js';
 import * as realPortReclaim from '../../src/shared/port-reclaim.js';
+import * as realProcessManager from '../../src/services/infrastructure/ProcessManager.js';
 
 const realInfrastructureSnapshot = { ...realInfrastructure };
 const realHealthMonitorSnapshot = { ...realHealthMonitor };
 const realPortReclaimSnapshot = { ...realPortReclaim };
 const realSupervisorSnapshot = { ...realSupervisor };
 const realSpawnSnapshot = { ...realSpawn };
+const realProcessManagerSnapshot = { ...realProcessManager };
 // emitDiagnostic is mocked to a collector below; restoring it in afterAll
 // keeps a silenced fail-loud path from leaking into other suites sharing this
 // process.
@@ -79,6 +81,18 @@ mock.module('../../src/shared/spawn.js', () => ({
   spawnHidden: (command: string, args: string[]) => {
     spawnCalls.push({ command, args });
     return { pid: 5151, unref: () => {}, on: () => {} };
+  },
+}));
+
+// The lazy spawn goes through spawnDetachedWorkerDaemon (ProcessManager), not
+// spawnHidden. Left real, it launched the INSTALLED worker-service.cjs from the
+// plugin cache as a detached daemon that outlived the test run and held the
+// temp data dir (EBUSY on cleanup). Stubbed here so no test can start one.
+mock.module('../../src/services/infrastructure/ProcessManager.js', () => ({
+  ...realProcessManagerSnapshot,
+  spawnDetachedWorkerDaemon: (runtimePath: string, scriptPath: string) => {
+    spawnCalls.push({ command: runtimePath, args: [scriptPath] });
+    return 5151;
   },
 }));
 
@@ -173,6 +187,7 @@ describe('ensureWorkerRunning — occupied port with no owned PID file', () => {
     mock.module('../../src/services/infrastructure/index.js', () => realInfrastructureSnapshot);
     mock.module('../../src/supervisor/index.js', () => realSupervisorSnapshot);
     mock.module('../../src/shared/spawn.js', () => realSpawnSnapshot);
+    mock.module('../../src/services/infrastructure/ProcessManager.js', () => realProcessManagerSnapshot);
     mock.module('../../src/shared/hook-io.js', () => realHookIoSnapshot);
     mock.module('../../src/services/telemetry/cli-telemetry.js', () => realCliTelemetrySnapshot);
     mock.module('../../src/services/infrastructure/HealthMonitor.js', () => realHealthMonitorSnapshot);

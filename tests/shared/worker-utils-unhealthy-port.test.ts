@@ -8,6 +8,7 @@ import * as realSupervisor from '../../src/supervisor/index.js';
 import * as realProcessManager from '../../src/services/infrastructure/ProcessManager.js';
 import * as realPortReclaim from '../../src/shared/port-reclaim.js';
 import * as realSpawnGate from '../../src/shared/worker-spawn-gate.js';
+import * as realKillProcessTree from '../../src/shared/kill-process-tree.js';
 import { logger } from '../../src/utils/logger.js';
 
 const realInfrastructureSnapshot = { ...realInfrastructure };
@@ -16,6 +17,8 @@ const realSupervisorSnapshot = { ...realSupervisor };
 const realProcessManagerSnapshot = { ...realProcessManager };
 const realPortReclaimSnapshot = { ...realPortReclaim };
 const realSpawnGateSnapshot = { ...realSpawnGate };
+const realKillProcessTreeSnapshot = { ...realKillProcessTree };
+const killCalls: Array<{ pid: number; signalMode?: string }> = [];
 const spawnCalls: string[] = [];
 const spawnLaunchCaps: Array<number | undefined> = [];
 const classifierTimeouts: number[] = [];
@@ -65,6 +68,16 @@ mock.module('../../src/services/infrastructure/ProcessManager.js', () => ({
     return spawnResult;
   },
 }));
+// The stale-worker recycle kills through killProcessTree (taskkill on Windows,
+// signals elsewhere), never process.kill. Left real, a fake owned PID here would
+// be taskkill'd against whatever process holds that number on the machine.
+mock.module('../../src/shared/kill-process-tree.js', () => ({
+  ...realKillProcessTreeSnapshot,
+  killProcessTree: (pid: number, options?: { signalMode?: string }) => {
+    killCalls.push({ pid, signalMode: options?.signalMode });
+    return Promise.resolve();
+  },
+}));
 // The gate's one reclaim attempt on an occupied port; the real one shells out
 // to netstat/lsof, so it is stubbed and asserted here.
 mock.module('../../src/shared/port-reclaim.js', () => ({
@@ -98,6 +111,7 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
     process.env.CLAUDE_MEM_DATA_DIR = dataDir;
     process.env.CLAUDE_MEM_WORKER_SCRIPT_PATH = scriptPath;
     spawnCalls.length = 0;
+    killCalls.length = 0;
     spawnLaunchCaps.length = 0;
     reclaimDeadlines.length = 0;
     classifierTimeouts.length = 0;
@@ -130,6 +144,7 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
     mock.module('../../src/services/infrastructure/ProcessManager.js', () => realProcessManagerSnapshot);
     mock.module('../../src/shared/port-reclaim.js', () => realPortReclaimSnapshot);
     mock.module('../../src/shared/worker-spawn-gate.js', () => realSpawnGateSnapshot);
+    mock.module('../../src/shared/kill-process-tree.js', () => realKillProcessTreeSnapshot);
   });
 
   it('wedged listener returns fallback without spawn', async () => {
@@ -206,11 +221,6 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
       nowCalls += 1;
       return nowCalls <= 2 ? 1000 : 7000;
     });
-    const killSpy = spyOn(process, 'kill').mockImplementation(((pid: number, signal?: string | number) => {
-      expect(pid).toBe(4242);
-      expect(signal).toBe('SIGKILL');
-      return true;
-    }) as typeof process.kill);
     let healthCalls = 0;
     global.fetch = mock((url: string) => {
       if (url.includes('/api/health')) {
@@ -238,10 +248,9 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
     const result = await workerUtils.ensureWorkerRunning();
     expect(result).toBe(true);
     expect(versionCheckCalls).toBe(1);
-    expect(killSpy).toHaveBeenCalledTimes(1);
+    expect(killCalls).toEqual([{ pid: 4242, signalMode: 'immediate' }]);
     expect(spawnCalls).toHaveLength(1);
     nowSpy.mockRestore();
-    killSpy.mockRestore();
   });
 
   it('indeterminate bind does not spawn, and does not try to reclaim either', async () => {

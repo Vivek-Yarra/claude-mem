@@ -13,7 +13,7 @@ import {
 import { logger } from '../../../utils/logger.js';
 import { redactForLog } from '../../../utils/redaction.js';
 
-export function createMiddleware(): RequestHandler[] {
+export function createMiddleware(uiDir: string = path.join(getPackageRoot(), 'plugin', 'ui')): RequestHandler[] {
   const middlewares: RequestHandler[] = [];
 
   const parseJson = express.json({ limit: '5mb' });
@@ -47,8 +47,6 @@ export function createMiddleware(): RequestHandler[] {
     next();
   });
 
-  const packageRoot = getPackageRoot();
-  const uiDir = path.join(packageRoot, 'plugin', 'ui');
   middlewares.push((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/work-view/')) {
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
@@ -56,7 +54,14 @@ export function createMiddleware(): RequestHandler[] {
     }
     next();
   });
-  middlewares.push(express.static(uiDir));
+  // express.static does an async fs.stat per request. API and health routes
+  // never map to a UI file, so skip it for them: health checks must not queue
+  // behind the fs thread pool.
+  const serveStatic = express.static(uiDir);
+  middlewares.push((req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/') || req.path.startsWith('/health')) return next();
+    serveStatic(req, res, next);
+  });
 
   return middlewares;
 }
