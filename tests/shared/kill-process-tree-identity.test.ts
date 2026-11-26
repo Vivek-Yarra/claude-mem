@@ -203,7 +203,8 @@ describe('identity revalidation never trusts the cache', () => {
     // A null must not stick for the TTL: the Chroma writer lock captures its
     // own token through this accessor and persisted a token-less lock (#4239).
     // Runs in a fresh process so this file's earlier self-reads are not cached;
-    // an empty PATH makes the first powershell.exe spawn fail.
+    // an empty PATH makes the first powershell.exe spawn fail; the native bun:ffi
+    // probe is disabled so this exercises the PowerShell fallback's no-cache rule.
     const modulePath = path.resolve(import.meta.dir, '../../src/shared/process-identity.ts').replace(/\\/g, '/');
     const script = `
       const { captureProcessStartToken } = await import('${modulePath}');
@@ -213,7 +214,10 @@ describe('identity revalidation never trusts the cache', () => {
       process.env.PATH = saved;
       console.log(JSON.stringify({ first, second: captureProcessStartToken(process.pid) }));
     `;
-    const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf-8' });
+    const result = spawnSync(process.execPath, ['-e', script], {
+      encoding: 'utf-8',
+      env: { ...process.env, CLAUDE_MEM_DISABLE_NATIVE_PROBE: '1' }
+    });
     const { first, second } = JSON.parse(result.stdout.trim().split('\n').pop()!);
 
     expect(first).toBeNull();
