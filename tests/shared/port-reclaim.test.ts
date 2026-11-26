@@ -225,6 +225,34 @@ describe('reclaimGhostListeningPort decision branches', () => {
     expect(killed).toEqual([]);
   });
 
+  it('names a live foreign owner whose readable command line is not a worker', async () => {
+    const { deps: testDeps, killed } = ghostDeps({
+      owners: [LIVE_OWNER],
+      table: [{ pid: LIVE_OWNER, ppid: 1, name: 'nginx.exe', cmdline: 'C:/nginx/nginx.exe -g daemon off;' }],
+    });
+    const result = await reclaimGhostListeningPort(37777, testDeps);
+    expect(result).toEqual({ reclaimed: false, reason: 'owner-alive', killedPids: [], foreignOwner: { pid: LIVE_OWNER, name: 'nginx.exe' } });
+    expect(killed).toEqual([]);
+  });
+
+  it('does not name a live owner whose command line is a worker', async () => {
+    const { deps: testDeps } = ghostDeps({
+      owners: [LIVE_OWNER],
+      table: [{ pid: LIVE_OWNER, ppid: 1, name: 'bun.exe', cmdline: 'bun.exe C:/x/scripts/worker-service.cjs --daemon' }],
+    });
+    const result = await reclaimGhostListeningPort(37777, testDeps);
+    expect(result).toEqual({ reclaimed: false, reason: 'owner-alive', killedPids: [] });
+  });
+
+  it('does not name a live owner whose command line is unreadable', async () => {
+    const { deps: testDeps } = ghostDeps({
+      owners: [LIVE_OWNER],
+      table: [{ pid: LIVE_OWNER, ppid: 1, name: 'svchost.exe', cmdline: null }],
+    });
+    const result = await reclaimGhostListeningPort(37777, testDeps);
+    expect(result).toEqual({ reclaimed: false, reason: 'owner-alive', killedPids: [] });
+  });
+
   it('walks the dead owner\'s descendants and kills only chroma sidecars', async () => {
     const { deps: testDeps, killed } = ghostDeps({
       owners: [DEAD_OWNER],

@@ -445,6 +445,12 @@ export type GhostPortReclaimResult =
         | 'owner-identity-mismatch' // start token or command line is not our worker
         | 'out-of-budget'; // a caller's hook deadline leaves too little to finish (RECLAIM_MIN_BUDGET_MS)
       killedPids?: number[];
+      /**
+       * Set with 'owner-alive' only when every live owner's command line was
+       * readable in the process-table read the reclaim already made and none of
+       * them names a claude-mem worker: a foreign program holds the port.
+       */
+      foreignOwner?: { pid: number; name: string };
     };
 
 interface KillTreeOptions {
@@ -786,7 +792,17 @@ export async function reclaimGhostListeningPort(
   // owns its socket — the launcher must keep reporting it as in use.
   const aliveOwners = owners.filter(owner => isPidAlive(owner));
   if (aliveOwners.length > 0) {
-    return { reclaimed: false, reason: 'owner-alive', killedPids: [] };
+    // Reuse the table read above (no extra spawn): name the owner only when
+    // every live owner's command line is readable and none is a worker.
+    const rows = aliveOwners.map(pid => table.find(row => row.pid === pid));
+    const allForeign = rows.every(row => row !== undefined && row.cmdline !== null && !WORKER_CMDLINE_PATTERN.test(row.cmdline));
+    const first = rows[0];
+    return {
+      reclaimed: false,
+      reason: 'owner-alive',
+      killedPids: [],
+      ...(allForeign && first ? { foreignOwner: { pid: first.pid, name: first.name } } : {}),
+    };
   }
 
   const childrenByParent = new Map<number, WindowsProcessRow[]>();

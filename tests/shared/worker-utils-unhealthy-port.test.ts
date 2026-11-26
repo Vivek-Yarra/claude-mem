@@ -32,7 +32,7 @@ let spawnLockResult = true;
 let spawnResult: number | undefined = 4343;
 const reclaimCalls: number[] = [];
 const reclaimDeadlines: Array<number | null | undefined> = [];
-let reclaimResult: { reclaimed: boolean; reason?: string; killedPids: number[] } = {
+let reclaimResult: { reclaimed: boolean; reason?: string; killedPids: number[]; foreignOwner?: { pid: number; name: string } } = {
   reclaimed: false,
   reason: 'not-supported',
   killedPids: [],
@@ -304,6 +304,54 @@ describe('ensureWorkerRunning — unhealthy port guard', () => {
       expect(String(gateWarning?.[1])).toContain('did not answer health in time');
       expect(gateWarning?.[2]).toMatchObject({ reclaimReason: 'table-unreadable' });
       expect((gateWarning?.[2] as Record<string, unknown>).fix).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('names a foreign program holding the port and advises CLAUDE_MEM_WORKER_PORT', async () => {
+    occupancy = 'occupied';
+    reclaimResult = { reclaimed: false, reason: 'owner-alive', killedPids: [], foreignOwner: { pid: 7777, name: 'nginx.exe' } };
+    ownedPidInfo = null;
+    const workerUtils = await importWorkerUtilsFresh();
+    const warnSpy = spyOn(logger, 'warn');
+    try {
+      expect(await workerUtils.ensureWorkerRunning()).toBe(false);
+      expect(spawnCalls).toHaveLength(0);
+      const hint = warnSpy.mock.calls.find(([, message]) => String(message).includes('is used by another program'));
+      expect(String(hint?.[1])).toContain('nginx.exe');
+      expect(String(hint?.[1])).toContain('7777');
+      expect(String(hint?.[1])).toContain('set CLAUDE_MEM_WORKER_PORT to a free port');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('gives no foreign-program hint when the owner is a worker or unreadable (owner-alive without foreignOwner)', async () => {
+    occupancy = 'occupied';
+    reclaimResult = { reclaimed: false, reason: 'owner-alive', killedPids: [] };
+    ownedPidInfo = null;
+    const workerUtils = await importWorkerUtilsFresh();
+    const warnSpy = spyOn(logger, 'warn');
+    try {
+      expect(await workerUtils.ensureWorkerRunning()).toBe(false);
+      expect(warnSpy.mock.calls.some(([, message]) => String(message).includes('is used by another program'))).toBe(false);
+      const gateWarning = warnSpy.mock.calls.find(([, message]) => String(message).includes('skipping lazy-spawn'));
+      expect(String(gateWarning?.[1])).toContain('likely a busy worker');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('gives no foreign-program hint when our own PID file claims the listener', async () => {
+    occupancy = 'occupied';
+    reclaimResult = { reclaimed: false, reason: 'owner-alive', killedPids: [], foreignOwner: { pid: 7777, name: 'nginx.exe' } };
+    const workerUtils = await importWorkerUtilsFresh();
+    ownedPidInfo = { pid: 5151, port: workerUtils.getWorkerPort(), startedAt: new Date().toISOString() };
+    const warnSpy = spyOn(logger, 'warn');
+    try {
+      expect(await workerUtils.ensureWorkerRunning()).toBe(false);
+      expect(warnSpy.mock.calls.some(([, message]) => String(message).includes('is used by another program'))).toBe(false);
     } finally {
       warnSpy.mockRestore();
     }

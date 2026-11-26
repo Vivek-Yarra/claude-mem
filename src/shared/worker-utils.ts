@@ -1584,6 +1584,13 @@ export function reclaimReasonProvesOrphanedPort(reason: string | undefined): boo
   }
 }
 
+/** A foreign program this hook process found holding the worker port, or null. Same scoping as above. */
+let foreignPortOwnerDiagnosis: { port: number; pid: number; name: string } | null = null;
+
+function foreignPortOwnerRemediation(d: { port: number; pid: number; name: string }): string {
+  return `Port ${d.port} is used by another program (${d.name}, pid ${d.pid}); set CLAUDE_MEM_WORKER_PORT to a free port`;
+}
+
 /** Port this hook process found unbindable (EACCES / EADDRNOTAVAIL), or null. Same scoping as above. */
 let unbindablePortDiagnosis: number | null = null;
 
@@ -1638,7 +1645,19 @@ async function preSpawnPortIsFree(
   if (reclaim.reason === 'out-of-budget' && hookDeadlineAt !== null) {
     handOffReclaimToDaemon(port, scriptPath, hookDeadlineAt);
   }
-  if (readOwnedWorkerPidInfo() === null && reclaimReasonProvesOrphanedPort(reclaim.reason)) {
+  const noOwnedWorker = readOwnedWorkerPidInfo() === null;
+  if (noOwnedWorker && reclaim.reason === 'owner-alive' && reclaim.foreignOwner) {
+    // A live program whose command line is readable and is not a worker holds
+    // our port. 'owner-alive' alone stays "likely a busy worker".
+    foreignPortOwnerDiagnosis = { port, ...reclaim.foreignOwner };
+    logger.warn('SYSTEM', foreignPortOwnerRemediation(foreignPortOwnerDiagnosis), {
+      port,
+      ownerPid: reclaim.foreignOwner.pid,
+      ownerName: reclaim.foreignOwner.name,
+    });
+    return false;
+  }
+  if (noOwnedWorker && reclaimReasonProvesOrphanedPort(reclaim.reason)) {
     orphanedPortDiagnosis = port;
   }
   if (orphanedPortDiagnosis === port) {
@@ -2126,6 +2145,8 @@ export function getActiveHookType(): TelemetryHookType | null {
 function buildWorkerOutageNotice(consecutiveFailures: number): string {
   const recovery = unbindablePortDiagnosis !== null
     ? `The worker cannot bind port ${unbindablePortDiagnosis} on ${getWorkerHost()}: the system refuses it (EACCES or EADDRNOTAVAIL). ${UNBINDABLE_PORT_REMEDIATION}.`
+    : foreignPortOwnerDiagnosis !== null
+      ? `${foreignPortOwnerRemediation(foreignPortOwnerDiagnosis)}.`
     : orphanedPortDiagnosis !== null
       ? `Port ${orphanedPortDiagnosis} is held by an unreachable process that no PID file claims, so the worker cannot bind it. ${ORPHANED_PORT_REMEDIATION}.`
       : 'Run `npx claude-mem restart`; if it keeps failing, run `npx claude-mem doctor`.';
