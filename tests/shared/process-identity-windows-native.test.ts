@@ -3,10 +3,15 @@ import { spawn } from 'child_process';
 import {
   formatFileTimeAsCimToken,
   captureProcessName,
-  __queryWindowsCreationDateNativeForTesting,
-  __queryWindowsCreationDateViaPowerShellForTesting,
-  __queryWindowsProcessNameNativeForTesting
+  __queryWindowsCreationDateViaPowerShellForTesting
 } from '../../src/shared/process-identity.js';
+import {
+  installNativeWindowsProbes,
+  __queryWindowsCreationDateNativeForTesting,
+  __queryWindowsProcessNameNativeForTesting
+} from '../../src/shared/process-identity-native-windows.js';
+
+installNativeWindowsProbes();
 
 const EPOCH_OFFSET_SECONDS = 11_644_473_600n;
 const TICKS = 10_000_000n;

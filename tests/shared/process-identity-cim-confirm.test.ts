@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
   __setWindowsTokenProbesForTesting,
+  captureProcessStartToken,
+  registerNativeWindowsProbes,
   hasMatchingProcessStartToken,
   isSameProcess,
   startTokenMatchesStored
@@ -55,6 +57,32 @@ describe('native start-token mismatch is confirmed via CIM', () => {
     let psCalls = 0;
     __setWindowsTokenProbesForTesting({ platform: 'darwin', powershell: () => { psCalls += 1; return STORED; } });
     expect(startTokenMatchesStored(PID, STORED, NATIVE)).toBe(false);
+    expect(psCalls).toBe(0);
+  });
+});
+
+describe('with no native probes registered', () => {
+  afterEach(() => registerNativeWindowsProbes(null));
+
+  it('captureProcessStartToken uses the PowerShell path only', () => {
+    registerNativeWindowsProbes(null);
+    let psCalls = 0;
+    __setWindowsTokenProbesForTesting({
+      platform: 'win32',
+      powershell: () => { psCalls += 1; return STORED; }
+    });
+    expect(captureProcessStartToken(PID)).toBe(STORED);
+    expect(psCalls).toBe(1);
+  });
+
+  it('a registered native probe is preferred and PowerShell is skipped', () => {
+    registerNativeWindowsProbes({ readStartToken: () => NATIVE, readProcessName: () => 'bun' });
+    let psCalls = 0;
+    __setWindowsTokenProbesForTesting({
+      platform: 'win32',
+      powershell: () => { psCalls += 1; return STORED; }
+    });
+    expect(captureProcessStartToken(PID)).toBe(NATIVE);
     expect(psCalls).toBe(0);
   });
 });

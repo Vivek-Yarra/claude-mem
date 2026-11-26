@@ -75,6 +75,7 @@ import {
 } from './infrastructure/ProcessManager.js';
 import { runOneTimeV12_4_3Cleanup } from './infrastructure/CleanupV12_4_3.js';
 import { scheduleOneTimeFtsBloatReclaim } from './infrastructure/FtsMaintenance.js';
+import { installNativeWindowsProbes } from '../shared/process-identity-native-windows.js';
 import { reclaimGhostListeningPort, startWorkerHeartbeat } from '../shared/port-reclaim.js';
 import {
   isPortInUse,
@@ -1493,6 +1494,8 @@ function runServerApiKeyCli(args: string[]): never {
 }
 
 async function main() {
+  // bun:ffi kernel32 probe lives in a worker-only module so the Node MCP bundle never contains bun:ffi.
+  installNativeWindowsProbes();
   const { command, args: commandArgs } = parseWorkerServiceCommand(process.argv.slice(2));
 
   const hookInitiatedCommands = ['start', 'hook', 'restart', '--daemon'];
