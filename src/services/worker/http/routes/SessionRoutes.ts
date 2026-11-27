@@ -64,7 +64,47 @@ import { runOrphanRecoveryScan } from '../../QuotaOrphanRecovery.js';
 
 const MAX_USER_PROMPT_BYTES = 256 * 1024;
 
+/** Safety net: a periodic orphan scan round runs at least this often even when nothing else triggers one. */
+export const ORPHAN_SCAN_SAFETY_INTERVAL_MS = 30 * 60 * 1000;
+
+export interface OrphanScanPacingState {
+  /** A round (startup or periodic) has actually run since the worker started. */
+  hasRun: boolean;
+  /** Wall-clock ms of the last round that ran. */
+  lastRoundAt: number;
+  /** Sessions the last round that ran re-fed; > 0 means more pages may remain. */
+  lastScheduled: number;
+  /** A quota cooldown was withholding requests at the previous tick. */
+  wasWithholding: boolean;
+  /** A quota cooldown is withholding requests now. */
+  withholdingNow: boolean;
+}
+
+export function createOrphanScanPacingState(): OrphanScanPacingState {
+  return { hasRun: false, lastRoundAt: 0, lastScheduled: 0, wasWithholding: false, withholdingNow: false };
+}
+
+/**
+ * Pacing for the periodic (60 s tick) orphan scan: only run when a new find is
+ * possible. Never while a cooldown withholds; otherwise on the first round, on
+ * a withholding -> not-withholding transition, after a productive round, or
+ * once the safety interval has elapsed.
+ */
+export function shouldRunPeriodicOrphanScan(
+  state: OrphanScanPacingState,
+  now: number,
+  safetyIntervalMs: number = ORPHAN_SCAN_SAFETY_INTERVAL_MS,
+): boolean {
+  if (state.withholdingNow) return false;
+  if (!state.hasRun) return true;
+  if (state.wasWithholding) return true;
+  if (state.lastScheduled > 0) return true;
+  return now - state.lastRoundAt >= safetyIntervalMs;
+}
+
 export class SessionRoutes extends BaseRouteHandler {
+  private orphanScanPacing: OrphanScanPacingState = createOrphanScanPacingState();
+
   // #2756 round 3: ensureGeneratorRunning is called from independent HTTP
   // request handlers (observation ingest, /summarize, /init — see
   // shared.ts:138 and this file's own callers below), so two calls for the
@@ -233,8 +273,19 @@ export class SessionRoutes extends BaseRouteHandler {
   public async scanOrphanedSessions(source: string): Promise<number> {
     const provider = getSelectedProvider();
     const cooldown = getQuotaCooldown(provider);
-    if (cooldown && cooldownAppliesToCurrentAccount(cooldown) && isQuotaCooldownActive(provider)) {
-      return 0;
+    const withholding = !!cooldown && cooldownAppliesToCurrentAccount(cooldown) && isQuotaCooldownActive(provider);
+    const pacing = this.orphanScanPacing;
+    pacing.withholdingNow = withholding;
+    if (source === 'periodic-resume') {
+      const run = shouldRunPeriodicOrphanScan(pacing, Date.now());
+      pacing.wasWithholding = withholding;
+      if (!run) {
+        logger.debug('SESSION', 'Orphan recovery periodic scan skipped (nothing new can be found)', { withholding });
+        return 0;
+      }
+    } else {
+      pacing.wasWithholding = withholding;
+      if (withholding) return 0;
     }
     const result = await runOrphanRecoveryScan(
       {
@@ -245,6 +296,9 @@ export class SessionRoutes extends BaseRouteHandler {
       },
       { source },
     );
+    pacing.hasRun = true;
+    pacing.lastRoundAt = Date.now();
+    pacing.lastScheduled = result.scheduled;
     return result.scheduled;
   }
 
