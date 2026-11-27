@@ -8,7 +8,7 @@ import { SQLITE_BUSY_TIMEOUT_MS } from '../sqlite/connection.js';
 import { projectReadKeys } from '../sqlite/project-read-keys.js';
 import { getWorkStateEntries, scopeWorkStateEntries } from '../sqlite/work-state.js';
 import { SessionSearch } from '../sqlite/SessionSearch.js';
-import { countObservationsByProjects } from './ObservationCompiler.js';
+import { hasObservationsByProjects } from './ObservationCompiler.js';
 import { generateContextWithStats } from './ContextBuilder.js';
 import type { ContextReadReply, ContextReadRequest } from './ContextReadProtocol.js';
 
@@ -44,7 +44,7 @@ async function execute(request: ContextReadRequest): Promise<unknown> {
         request.input.projects,
       ));
     case 'hasObservations':
-      return readDatabase(db => countObservationsByProjects({ db }, request.input.projects, request.input.platformSource) > 0);
+      return readDatabase(db => hasObservationsByProjects({ db }, request.input.projects, request.input.platformSource));
     case 'projectsForCwd':
       return getProjectContext(request.input.cwd).allProjects;
     case 'searchObservations':

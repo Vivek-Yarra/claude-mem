@@ -97,7 +97,7 @@ describe('SearchRoutes Welcome Hint', () => {
       spyOn(logger, 'failure').mockImplementation(() => {}),
     ];
 
-    countQueryStub = mock(() => ({ count: 0 }));
+    countQueryStub = mock(() => ({ present: 0 }));
     prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
     mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
     mockSearchManager = {
@@ -222,7 +222,7 @@ describe('SearchRoutes Welcome Hint', () => {
   });
 
   it('skips the welcome hint when at least one observation exists', async () => {
-    countQueryStub = mock(() => ({ count: 7 }));
+    countQueryStub = mock(() => ({ present: 1 }));
     prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
     mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
     mockSearchManager = { getSessionStore: () => mockSessionStore };
@@ -270,6 +270,8 @@ describe('SearchRoutes Welcome Hint', () => {
     expect(countQueryStub).toHaveBeenCalledWith(
       '/path/parent',
       '/path/worktree',
+      null,
+      null,
       '/path/parent',
       '/path/worktree',
       null,
@@ -278,7 +280,7 @@ describe('SearchRoutes Welcome Hint', () => {
   });
 
   it('threads normalized platformSource into observation count and context generation', async () => {
-    countQueryStub = mock(() => ({ count: 2 }));
+    countQueryStub = mock(() => ({ present: 1 }));
     prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
     mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
     mockSearchManager = { getSessionStore: () => mockSessionStore };
@@ -299,6 +301,8 @@ describe('SearchRoutes Welcome Hint', () => {
     expect(countQueryStub).toHaveBeenCalledWith(
       '/path/parent',
       '/path/worktree',
+      'cursor',
+      'cursor',
       '/path/parent',
       '/path/worktree',
       'cursor',
@@ -315,7 +319,7 @@ describe('SearchRoutes Welcome Hint', () => {
   });
 
   it('does not leak positive observation state across route instances', async () => {
-    countQueryStub = mock(() => ({ count: 3 }));
+    countQueryStub = mock(() => ({ present: 1 }));
     prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
     mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
     mockSearchManager = { getSessionStore: () => mockSessionStore };
@@ -330,7 +334,7 @@ describe('SearchRoutes Welcome Hint', () => {
     expect(generateContextStub).toHaveBeenCalledTimes(1);
 
     generateContextStub.mockClear();
-    countQueryStub = mock(() => ({ count: 0 }));
+    countQueryStub = mock(() => ({ present: 0 }));
     prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
     mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
     mockSearchManager = { getSessionStore: () => mockSessionStore };
@@ -432,7 +436,7 @@ describe('SearchRoutes Welcome Hint', () => {
     ];
 
     it('leads the context with what is still open and takes its length off the memory budget', async () => {
-      countQueryStub = mock(() => ({ count: 7 }));
+      countQueryStub = mock(() => ({ present: 1 }));
       prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
       mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
       // Both request keys are checkout aliases. Match the scope annotation
@@ -478,7 +482,7 @@ describe('SearchRoutes Welcome Hint', () => {
     // the agent is not told to use a to-do tool instead of the host's.
     it('leaves the work state out when CLAUDE_MEM_WORK_STATE_ENABLED=false', async () => {
       process.env.CLAUDE_MEM_WORK_STATE_ENABLED = 'false';
-      countQueryStub = mock(() => ({ count: 7 }));
+      countQueryStub = mock(() => ({ present: 1 }));
       prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
       mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
       workStateEntriesStub.mockImplementation(releaseEntries);
@@ -495,7 +499,7 @@ describe('SearchRoutes Welcome Hint', () => {
 
     it('leaves room for the TeamBrain brief and the memory instructions the hook appends once the install is in a team', async () => {
       process.env.CLAUDE_MEM_WORK_STATE_ENABLED = 'false';
-      countQueryStub = mock(() => ({ count: 7 }));
+      countQueryStub = mock(() => ({ present: 1 }));
       prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
       mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
       const render = async () => {
@@ -537,7 +541,7 @@ describe('SearchRoutes Welcome Hint', () => {
     });
 
     it('leaves the work state out of the colored terminal preview, which is for the human', async () => {
-      countQueryStub = mock(() => ({ count: 7 }));
+      countQueryStub = mock(() => ({ present: 1 }));
       prepareStub = mock(() => ({ get: countQueryStub, finalize: () => {} }));
       mockSessionStore = { db: { prepare: prepareStub }, getWorkStateEntries: workStateEntriesStub };
       workStateEntriesStub.mockImplementation(releaseEntries);
@@ -561,7 +565,7 @@ describe('SearchRoutes Welcome Hint', () => {
 
     const searchManagerWithObservations = () => ({
       getSessionStore: () => ({
-        db: { prepare: mock(() => ({ get: mock(() => ({ count: 1 })), finalize: () => {} })) },
+        db: { prepare: mock(() => ({ get: mock(() => ({ present: 1 })), finalize: () => {} })) },
         getWorkStateEntries: workStateEntriesStub,
       }),
     });

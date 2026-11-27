@@ -206,6 +206,35 @@ export function queryObservationsNewest(
   }
 }
 
+/**
+ * Existence check for the "does this project have any observation" callers.
+ * COUNT(*) walks every matching row (126 MB read on a 38k-observation project);
+ * EXISTS stops at the first hit.
+ */
+export function hasObservationsByProjects(db: DatabaseOwner, projects: string[], platformSource?: string): boolean {
+  if (projects.length === 0) return false;
+  const projectPlaceholders = projects.map(() => '?').join(',');
+  // One EXISTS per project column: an OR across both columns made SQLite fall
+  // back to a table SCAN (49 MB on a project whose rows sit late in the table).
+  const branch = (column: string): string => `EXISTS (
+      SELECT 1 FROM observations o
+      WHERE o.${column} COLLATE NOCASE IN (${projectPlaceholders})
+        AND (? IS NULL OR EXISTS (
+          SELECT 1 FROM sdk_sessions s
+          WHERE s.memory_session_id = o.memory_session_id AND s.platform_source = ?))
+    )`;
+  const statement = db.db.prepare(`SELECT (${branch('project')} OR ${branch('merged_into_project')}) AS present`);
+  try {
+    const row = statement.get(
+      ...projects, platformSource ?? null, platformSource ?? null,
+      ...projects, platformSource ?? null, platformSource ?? null,
+    ) as { present: number } | undefined;
+    return row?.present === 1;
+  } finally {
+    statement.finalize();
+  }
+}
+
 export function countObservationsByProjects(db: DatabaseOwner, projects: string[], platformSource?: string): number {
   if (projects.length === 0) return 0;
   const projectPlaceholders = projects.map(() => '?').join(',');

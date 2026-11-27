@@ -12,7 +12,7 @@ import { scopedProjects } from '../../../sqlite/project-read-keys.js';
 import { validateBody } from '../middleware/validateBody.js';
 import { logger } from '../../../../utils/logger.js';
 import { groupByDate } from '../../../../shared/timeline-formatting.js';
-import { countObservationsByProjects } from '../../../context/ObservationCompiler.js';
+import { hasObservationsByProjects } from '../../../context/ObservationCompiler.js';
 import { observerHealthWarning, withObserverHealthWarning } from '../../../context/ContextBuilder.js';
 import type { ContextInjectStats } from '../../../context/ContextBuilder.js';
 import {
@@ -177,7 +177,7 @@ export class SearchRoutes extends BaseRouteHandler {
     }
     const hasObservations = this.contextReader
       ? await this.contextReader.hasObservations(projects, platformSource)
-      : countObservationsByProjects(sessionStore, projects, platformSource) > 0;
+      : hasObservationsByProjects(sessionStore, projects, platformSource);
     if (hasObservations) {
       // The read awaited the context reader: a delete that landed meanwhile
       // makes this positive stale, so only remember it for the same generation.
