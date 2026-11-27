@@ -48,13 +48,24 @@ export function projectScopeSql(
  */
 const WHOLE_MERGE_LOOKUPS = 4;
 
+const OBSERVATION_PROJECTS_CTE = `WITH RECURSIVE observation_projects(p) AS (
+  SELECT MIN(project) FROM observations
+  UNION ALL
+  SELECT (SELECT MIN(project) FROM observations WHERE project > observation_projects.p)
+  FROM observation_projects WHERE p IS NOT NULL
+)`;
+
 export function projectReadKeys(db: Database, projects: string[]): string[] {
   const requested = scopedProjects({ projects });
   if (requested.length === 0) return [];
   const placeholders = requested.map(() => '?').join(',');
   const lookups: Array<[sql: string, requestedCopies: number]> = [
     [`SELECT project AS key FROM sdk_sessions WHERE project COLLATE NOCASE IN (${placeholders})`, 1],
-    [`SELECT project FROM observations WHERE project COLLATE NOCASE IN (${placeholders})`, 1],
+    // Spellings of the requested projects stored on observations. A recursive
+    // skip-scan over the binary idx_observations_project visits each DISTINCT
+    // project once (one index seek per project) instead of every observation
+    // row of the requested projects (38k rows on a large project). Same set.
+    [`SELECT p AS project FROM observation_projects WHERE p COLLATE NOCASE IN (${placeholders})`, 1],
     [`SELECT merged_into_project FROM observations WHERE merged_into_project COLLATE NOCASE IN (${placeholders})`, 1],
     [`SELECT project FROM session_summaries WHERE project COLLATE NOCASE IN (${placeholders})`, 1],
     [`SELECT merged_into_project FROM session_summaries WHERE merged_into_project COLLATE NOCASE IN (${placeholders})`, 1],
@@ -77,7 +88,7 @@ export function projectReadKeys(db: Database, projects: string[]): string[] {
       WHOLE_MERGE_LOOKUPS,
     ],
   ];
-  const statement = db.prepare(lookups.map(([sql]) => sql).join(' UNION '));
+  const statement = db.prepare(`${OBSERVATION_PROJECTS_CTE} ${lookups.map(([sql]) => sql).join(' UNION ')}`);
   try {
     const rows = statement.all(
       ...lookups.flatMap(([, requestedCopies]) => Array(requestedCopies).fill(requested).flat())
