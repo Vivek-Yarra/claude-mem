@@ -312,6 +312,7 @@ export class SessionStore {
     this.ensureHookSpoolConsumedTable();
     this.ensureProjectRecencyIndexes();
     this.ensureMergedIntoProjectCoveringIndexes();
+    this.ensureObservationFileLookupIndex();
     this.ensureNativePromptIdentity();
   }
 
@@ -2080,6 +2081,16 @@ export class SessionStore {
     this.db.run('CREATE INDEX IF NOT EXISTS idx_observations_merged_into_nocase_project ON observations(merged_into_project COLLATE NOCASE, project)');
     this.db.run('CREATE INDEX IF NOT EXISTS idx_summaries_merged_into_nocase_project ON session_summaries(merged_into_project COLLATE NOCASE, project)');
     this.db.prepare('INSERT OR IGNORE INTO schema_versions (version, applied_at) VALUES (?, ?)').run(64, new Date().toISOString());
+  }
+
+  // PreToolUse:Read looks observations up by file path (getObservationsByFilePath).
+  // This index lets it find matching ids from the index alone: project +
+  // files_read + files_modified are all covered, so only matching rows are
+  // fetched (128 MB -> 11 MB per call on a 38k-observation project). No
+  // schema_versions row: IF NOT EXISTS makes it self-healing, like
+  // idx_tool_uses_obs_cover.
+  private ensureObservationFileLookupIndex(): void {
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_observations_project_files ON observations(project COLLATE NOCASE, created_at_epoch DESC, files_read, files_modified)');
   }
 
   // v62 — exactly-once hand-off marker for hook spool entries (HookSpool.drain):

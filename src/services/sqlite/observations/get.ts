@@ -1,6 +1,5 @@
 
 import { Database } from 'bun:sqlite';
-import { projectScopeSql } from '../project-read-keys.js';
 import type { ObservationRecord } from '../../../types/database.js';
 import { DEFAULT_PLATFORM_SOURCE, normalizePlatformSource } from '../../../shared/platform-source.js';
 import { logger } from '../../../utils/logger.js';
@@ -29,23 +28,13 @@ export function getObservationsByFilePath(
   }
 
   const pathPlaceholders = candidatePaths.map(() => '?').join(',');
-  // Params order mirrors the two json_each subqueries (files_read, then files_modified).
-  const params: (string | number)[] = [...candidatePaths, ...candidatePaths];
-
-  let projectClause = '';
-  if (options?.projects?.length) {
-    const scope = projectScopeSql('o', options.projects, { includeMerged: true });
-    projectClause = `AND ${scope.sql}`;
-    params.push(...scope.params);
-  }
 
   let platformClause = '';
+  const platformParams: string[] = [];
   if (options?.platformSource) {
     platformClause = `AND COALESCE(NULLIF(s.platform_source, ''), '${DEFAULT_PLATFORM_SOURCE}') = ?`;
-    params.push(normalizePlatformSource(options.platformSource));
+    platformParams.push(normalizePlatformSource(options.platformSource));
   }
-
-  params.push(limit);
 
   // An array can start with '[' or one of JSON's four whitespace characters.
   // This inexpensive prefix filter skips other shapes before JSON parsing;
@@ -53,19 +42,54 @@ export function getObservationsByFilePath(
   const arrayJson = (column: string): string =>
     `CASE WHEN ${column} GLOB '[' || char(32, 9, 10, 13) || '[]*' THEN CASE WHEN json_valid(${column}) THEN CASE WHEN json_type(${column}) = 'array' THEN ${column} ELSE '[]' END ELSE '[]' END ELSE '[]' END`;
 
-  const stmt = db.prepare(`
-    SELECT o.*
-    FROM observations o
-    LEFT JOIN sdk_sessions s ON s.memory_session_id = o.memory_session_id
-    WHERE (
-      EXISTS (SELECT 1 FROM json_each(${arrayJson('o.files_read')}) WHERE value IN (${pathPlaceholders}))
-      OR EXISTS (SELECT 1 FROM json_each(${arrayJson('o.files_modified')}) WHERE value IN (${pathPlaceholders}))
-    )
-    ${projectClause}
-    ${platformClause}
-    ORDER BY created_at_epoch DESC
-    LIMIT ?
-  `);
+  // Params order mirrors the two json_each subqueries (files_read, then files_modified).
+  const filesMatch = (alias: string): string => `(
+      EXISTS (SELECT 1 FROM json_each(${arrayJson(`${alias}.files_read`)}) WHERE value IN (${pathPlaceholders}))
+      OR EXISTS (SELECT 1 FROM json_each(${arrayJson(`${alias}.files_modified`)}) WHERE value IN (${pathPlaceholders}))
+    )`;
+  const filesParams = [...candidatePaths, ...candidatePaths];
+
+  let stmt;
+  let params: (string | number)[];
+  if (options?.projects?.length) {
+    // Scoped lookup: pick matching ids from idx_observations_project_files
+    // (covering: project, files_read, files_modified) and fetch full rows only
+    // for the matches. The old single-statement form fetched every row of the
+    // project (128 MB / 294 ms on a 38k-observation project) to test its files.
+    // UNION ALL, not UNION: a deduplicating compound is merged in rowid order,
+    // which steers SQLite off the covering index onto idx_observations_project_nocase.
+    // IN (...) deduplicates ids anyway.
+    const placeholders = options.projects.map(() => '?').join(',');
+    const idsFor = (column: string): string => `
+      SELECT i.id FROM observations i
+      WHERE i.${column} COLLATE NOCASE IN (${placeholders}) AND ${filesMatch('i')}`;
+    params = [
+      ...options.projects, ...filesParams,
+      ...options.projects, ...filesParams,
+      ...platformParams, limit,
+    ];
+    stmt = db.prepare(`
+      SELECT o.*
+      FROM observations o
+      LEFT JOIN sdk_sessions s ON s.memory_session_id = o.memory_session_id
+      WHERE o.id IN (${idsFor('project')}
+        UNION ALL ${idsFor('merged_into_project')})
+      ${platformClause}
+      ORDER BY o.created_at_epoch DESC
+      LIMIT ?
+    `);
+  } else {
+    params = [...filesParams, ...platformParams, limit];
+    stmt = db.prepare(`
+      SELECT o.*
+      FROM observations o
+      LEFT JOIN sdk_sessions s ON s.memory_session_id = o.memory_session_id
+      WHERE ${filesMatch('o')}
+      ${platformClause}
+      ORDER BY created_at_epoch DESC
+      LIMIT ?
+    `);
+  }
 
   return stmt.all(...params) as ObservationRecord[];
 }
