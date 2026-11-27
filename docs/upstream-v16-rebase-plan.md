@@ -417,3 +417,18 @@ Biggest uncertainties: P3's hidden call sites, the v75 rebuild time on the real 
 - `src/shared/process-identity.ts` and `src/shared/process-identity-native-windows.ts` (P10 vs 185c73349)
 - `src/services/sqlite/tool-uses.ts` and `src/services/sqlite/SessionStore.ts` (v68/v75; D1 index cleanup)
 - `LOCAL-BUILD.md`
+
+## 8. Decisions (owner, 2026-11-28)
+
+| # | Decision |
+|---|---|
+| D1 | Drop the orphan-recovery scan (#18, #19, #55) and its indexes; follow upstream's live-only observer. |
+| D2 | Auto-update: code gate (P2) **and** `CLAUDE_MEM_AUTO_UPDATE=false`. |
+| D3 | Carry the 64 MiB `cache_size` (P13), keep it only if G4/G5 show a measurable gain; record worker RSS. |
+| D4 | Drop the skill-deletion patch; use `CLAUDE_MEM_SKILLS_DISABLED` with the 22 skills. |
+| D5 | `CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH=false`. |
+| D6 | `CLAUDE_MEM_LOG_RETENTION_DAYS=0`: v16 must never delete logs. The owner keeps the full logs (tool inputs, queue/DB/observer lines) for future analysis; any trimming is a separate, owner-approved tool. Logs and the DB contain credentials copied from commands (found 2026-11-28); owner chose to leave them. |
+| D7 | `CLAUDE_MEM_MEDIA_CAPTURE_ENABLED=false`, `CLAUDE_MEM_DELIVERABLES_ENABLED=false`. |
+| D8 | Version label `16.1.7` (local build). |
+
+Since this plan was written, `pinned` gained 15.0.10 (83956281d): `hasObservationsByProjects` (EXISTS), the by-file covering index `idx_observations_project_files` with the UNION ALL rewrite, and the projectReadKeys skip-scan. Add these to the inventory as still-needed patches: check whether upstream v16 has the same `getObservationsByFilePath`/`countObservationsByProjects` queries before porting.
